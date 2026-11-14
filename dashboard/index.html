@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1720">
+<title>Casa Inteligente</title>
+<style>
+  :root {
+    --bg: #f3f5f8;
+    --card: #ffffff;
+    --text: #15202b;
+    --muted: #64707d;
+    --line: #e1e6ec;
+    --accent: #1f6feb;
+    --ok: #1a7f37;
+    --ok-bg: #e6f4ea;
+    --warn: #b42318;
+    --warn-bg: #fdecea;
+    --off: #8a96a3;
+    --cool: #0b7285;
+    --cool-bg: #e3f6f8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1720;
+      --card: #18222d;
+      --text: #e8eef4;
+      --muted: #94a1ae;
+      --line: #263342;
+      --accent: #58a6ff;
+      --ok: #56d364;
+      --ok-bg: #12301c;
+      --warn: #ff7b72;
+      --warn-bg: #3a1716;
+      --off: #6e7c8a;
+      --cool: #66d9e8;
+      --cool-bg: #0f2e33;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+  main { max-width: 480px; margin: 0 auto; padding: 16px 16px 40px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0 14px; }
+  h1 { font-size: 20px; margin: 0; letter-spacing: -0.01em; }
+  .conexao { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .ponto { width: 8px; height: 8px; border-radius: 50%; background: var(--off); }
+  .ponto.on { background: var(--ok); }
+
+  .comodos { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 14px; }
+  .comodos button {
+    flex: none; border: 1px solid var(--line); background: var(--card); color: var(--text);
+    padding: 8px 16px; border-radius: 999px; font: inherit; font-size: 15px; cursor: pointer;
+  }
+  .comodos button.ativo { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .vazio { color: var(--muted); text-align: center; padding: 40px 16px; }
+
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; margin-bottom: 12px; }
+  .linha { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .rotulo { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .status { font-size: 13px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: var(--line); color: var(--muted); }
+  .status.online { background: var(--ok-bg); color: var(--ok); }
+  .status.offline { background: var(--warn-bg); color: var(--warn); }
+
+  .temp { font-size: 56px; font-weight: 700; letter-spacing: -0.03em; line-height: 1; margin: 10px 0 6px; font-variant-numeric: tabular-nums; }
+  .temp small { font-size: 24px; font-weight: 500; color: var(--muted); }
+  .sensacao { font-size: 18px; font-weight: 600; }
+  .detalhe { font-size: 14px; color: var(--muted); }
+
+  .alerta { border-radius: 14px; padding: 14px 16px; margin-bottom: 12px; font-weight: 600; display: flex; gap: 10px; align-items: flex-start; }
+  .alerta.acima { background: var(--warn-bg); color: var(--warn); border: 1px solid var(--warn); }
+  .alerta.normal { background: var(--ok-bg); color: var(--ok); }
+  .alerta span.icone { font-size: 20px; line-height: 1.2; }
+
+  .ajuste { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; }
+  .ajuste button {
+    width: 52px; height: 52px; border-radius: 50%; border: 1px solid var(--line);
+    background: var(--bg); color: var(--text); font-size: 26px; cursor: pointer;
+  }
+  .ajuste .valor { font-size: 34px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .pendente { font-size: 13px; color: var(--muted); text-align: center; min-height: 18px; margin-top: 6px; }
+
+  .ar-estado { font-size: 22px; font-weight: 700; margin: 8px 0 2px; }
+  .ar-estado.ligado { color: var(--cool); }
+  .ar-estado.desligado { color: var(--muted); }
+  .botoes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+  .botoes button {
+    border: 0; border-radius: 12px; padding: 14px; font: inherit; font-weight: 600; cursor: pointer;
+  }
+  .b-ligar { background: var(--cool); color: #fff; }
+  .b-desligar { background: var(--line); color: var(--text); }
+  .b-modo { grid-column: 1 / -1; background: transparent; border: 1px solid var(--line) !important; color: var(--text); }
+  .botoes button:disabled { opacity: 0.45; cursor: not-allowed; }
+  .nota { font-size: 12px; color: var(--muted); margin-top: 10px; }
+
+  details { font-size: 14px; color: var(--muted); }
+  details label { display: block; margin-top: 8px; }
+  details input { width: 100%; padding: 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; margin: 8px 0; }
+  details button { padding: 10px 14px; border-radius: 10px; border: 0; background: var(--accent); color: #fff; font: inherit; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>🏠 Casa Inteligente</h1>
+    <div class="conexao"><span class="ponto" id="pontoConexao"></span><span id="textoConexao">Conectando…</span></div>
+  </header>
+
+  <nav class="comodos" id="comodos" aria-label="Cômodos"></nav>
+
+  <div id="vazio" class="vazio">Aguardando dados dos cômodos…<br>Confira se o ESP32 está ligado.</div>
+
+  <section id="painel" hidden>
+    <div id="alerta" class="alerta normal" role="status"></div>
+
+    <div class="card">
+      <div class="linha">
+        <span class="rotulo" id="nomeComodo">Cômodo</span>
+        <span class="status" id="status">—</span>
+      </div>
+      <div class="temp" id="temperatura">--<small> °C</small></div>
+      <div class="sensacao" id="sensacao">—</div>
+      <div class="detalhe" id="umidade">Umidade: --</div>
+      <div class="detalhe" id="atualizado">Sem leitura ainda</div>
+    </div>
+
+    <div class="card">
+      <span class="rotulo">Temperatura desejada</span>
+      <div class="ajuste">
+        <button id="menos" aria-label="Diminuir">−</button>
+        <span class="valor" id="desejada">--</span>
+        <button id="mais" aria-label="Aumentar">+</button>
+      </div>
+      <div class="pendente" id="pendente"></div>
+    </div>
+
+    <div class="card">
+      <span class="rotulo">Ar-condicionado</span>
+      <div class="ar-estado desligado" id="arEstado">Ar-condicionado: —</div>
+      <div class="detalhe" id="arModo">Modo: —</div>
+      <div class="botoes">
+        <button class="b-ligar" id="ligar">Ligar ar</button>
+        <button class="b-desligar" id="desligar">Desligar ar</button>
+        <button class="b-modo" id="modo">Ativar modo automático</button>
+      </div>
+      <p class="nota">O estado mostrado é o último comando infravermelho confirmado pelo ESP32. O ar não responde ao infravermelho, então o ESP32 não tem como medir se ele ligou de fato.</p>
+    </div>
+
+  </section>
+
+  <details id="config">
+    <summary>Configurar broker</summary>
+    <label>Endereço do broker
+      <input id="broker" placeholder="wss://seu-broker:8084/mqtt" autocomplete="off">
+    </label>
+    <label>Usuário
+      <input id="usuario" placeholder="dashboard" autocomplete="username">
+    </label>
+    <label>Senha
+      <input id="senha" type="password" placeholder="senha do usuário dashboard" autocomplete="current-password">
+    </label>
+    <button id="salvarBroker">Conectar</button>
+    <p class="nota">Usuário e senha ficam salvos só neste navegador. Eles não fazem parte do código.</p>
+  </details>
+</main>
+
+<script src="mqtt.min.js"></script>
+<script>
+  // ---------- Configuração ----------
+  const PASSO = 0.5, MIN = 16, MAX = 32;
+
+  function lerLocal(chave, padrao) {
+    try { return localStorage.getItem(chave) || padrao; } catch (e) { return padrao; }
+  }
+  function salvarLocal(chave, valor) {
+    try { localStorage.setItem(chave, valor); } catch (e) {}
+  }
+
+  // Broker na nuvem (EMQX Serverless): WebSocket seguro na porta 8084
+  // O endereço não é segredo; usuário e senha são digitados na página
+  const brokerPadrao = "wss://k160d16a.ala.us-east-1.emqxsl.com:8084/mqtt";
+  let brokerUrl = lerLocal("broker", brokerPadrao);
+  let usuario = lerLocal("usuario", "dashboard");
+  let senha = lerLocal("senha", "");
+
+  // ---------- Estado de todos os cômodos ----------
+  // comodos["quarto"] = { temperatura, umidade, status, alerta, desejada, arEstado, arModo, horario }
+  const comodos = {};
+  let selecionado = lerLocal("comodo", null);
+  let desejadaPendente = null;  // valor enviado, aguardando confirmação do ESP32
+  let cliente = null;
+
+  const $ = id => document.getElementById(id);
+
+  // ---------- Conexão MQTT (WebSocket) ----------
+  function conectar() {
+    if (cliente) cliente.end(true);
+    $("broker").value = brokerUrl;
+    $("usuario").value = usuario;
+    if (!senha) {
+      $("config").open = true;
+      mostrarConexao(false, "Digite a senha do broker");
+      return;
+    }
+    cliente = mqtt.connect(brokerUrl, {
+      clientId: "dashboard-" + Math.random().toString(16).slice(2, 8),
+      username: usuario,
+      password: senha,
+      reconnectPeriod: 3000,
+      connectTimeout: 8000
+    });
+
+    cliente.on("connect", () => {
+      mostrarConexao(true);
+      cliente.subscribe("casa/+/#", { qos: 1 });  // + = qualquer cômodo, # = todos os subtópicos
+    });
+    cliente.on("reconnect", () => mostrarConexao(false, "Reconectando…"));
+    let senhaRecusada = false;
+    cliente.on("close", () => {
+      if (!senhaRecusada) mostrarConexao(false, "Desconectado do broker");
+    });
+    cliente.on("error", (e) => {
+      senhaRecusada = !!e && (e.code === 4 || e.code === 5 || /auth|Not authorized|Bad user/i.test(e.message || ""));
+      mostrarConexao(false, senhaRecusada ? "Usuário ou senha incorretos" : "Erro de conexão");
+      if (senhaRecusada) { cliente.end(true); $("config").open = true; }
+    });
+    cliente.on("message", aoReceber);
+  }
+
+  function mostrarConexao(ok, texto) {
+    $("pontoConexao").classList.toggle("on", ok);
+    $("textoConexao").textContent = ok ? "Broker conectado" : texto;
+    for (const id of ["ligar", "desligar", "modo", "menos", "mais"]) $(id).disabled = !ok;
+  }
+
+  // ---------- Mensagens recebidas ----------
+  function aoReceber(topico, payload) {
+    const partes = topico.split("/");           // ["casa", "quarto", "ar", "estado"]
+    if (partes.length < 3) return;
+    const nome = partes[1];
+    const campo = partes.slice(2).join("/");    // "ar/estado"
+    const valor = payload.toString();
+
+    if (campo === "desejada/definir" || campo === "ar/comando") return;  // comandos, não estado
+
+    if (!comodos[nome]) {
+      comodos[nome] = {};
+      if (!selecionado || !comodos[selecionado]) selecionado = nome;
+      desenharComodos();
+    }
+    const c = comodos[nome];
+
+    switch (campo) {
+      case "temperatura": c.temperatura = parseFloat(valor); c.horario = new Date(); break;
+      case "umidade":     c.umidade = parseFloat(valor); break;
+      case "status":      c.status = valor; break;
+      case "alerta":      c.alerta = valor; break;
+      case "desejada":
+        c.desejada = parseFloat(valor);
+        if (nome === selecionado && desejadaPendente !== null && Math.abs(desejadaPendente - c.desejada) < 0.05) desejadaPendente = null;
+        break;
+      case "ar/estado":   c.arEstado = valor; break;
+      case "ar/modo":     c.arModo = valor; break;
+      default: return;
+    }
+    if (nome === selecionado) desenharPainel();
+  }
+
+  // ---------- Desenho da tela ----------
+  function desenharComodos() {
+    const nav = $("comodos");
+    nav.replaceChildren();
+    for (const nome of Object.keys(comodos).sort()) {
+      const b = document.createElement("button");
+      b.textContent = nome.charAt(0).toUpperCase() + nome.slice(1);
+      b.className = nome === selecionado ? "ativo" : "";
+      b.onclick = () => { selecionado = nome; desejadaPendente = null; salvarLocal("comodo", nome); desenharComodos(); desenharPainel(); };
+      nav.appendChild(b);
+    }
+    const tem = Object.keys(comodos).length > 0;
+    $("vazio").hidden = tem;
+    $("painel").hidden = !tem;
+    if (tem) desenharPainel();
+  }
+
+  function desenharPainel() {
+    const c = comodos[selecionado];
+    if (!c) return;
+    const fmt = n => (n === undefined || isNaN(n)) ? "--" : n.toFixed(1).replace(".", ",");
+
+    $("nomeComodo").textContent = selecionado;
+
+    const st = $("status");
+    st.textContent = c.status === "online" ? "Dispositivo online" : c.status === "offline" ? "Dispositivo offline" : "Sem status";
+    st.className = "status " + (c.status || "");
+
+    $("temperatura").innerHTML = `${fmt(c.temperatura)}<small> °C</small>`;
+    $("umidade").textContent = `Umidade: ${fmt(c.umidade)} %`;
+    $("atualizado").textContent = c.horario ? `Última leitura às ${c.horario.toLocaleTimeString("pt-BR")}` : "Sem leitura ainda";
+
+    // Quente ou frio, comparando com a desejada
+    let sensacao = "—";
+    if (!isNaN(c.temperatura) && !isNaN(c.desejada)) {
+      const dif = c.temperatura - c.desejada;
+      sensacao = dif > 0 ? "🔥 Quente" : dif < -2 ? "❄️ Frio" : "🙂 Agradável";
+    }
+    $("sensacao").textContent = sensacao;
+
+    // Alerta
+    const al = $("alerta");
+    if (c.alerta === "ACIMA") {
+      al.className = "alerta acima";
+      al.innerHTML = `<span class="icone">⚠️</span><span>Temperatura acima da desejada: ${fmt(c.temperatura)} °C (desejada ${fmt(c.desejada)} °C)</span>`;
+      if (!c.avisado && navigator.vibrate) { try { navigator.vibrate(300); } catch (e) {} }
+      c.avisado = true;
+    } else if (c.alerta === "NORMAL") {
+      al.className = "alerta normal";
+      al.innerHTML = `<span class="icone">✅</span><span>Temperatura dentro do desejado</span>`;
+      c.avisado = false;
+    } else {
+      al.className = "alerta normal";
+      al.textContent = "Aguardando alerta do dispositivo…";
+    }
+
+    // Temperatura desejada
+    const mostrada = desejadaPendente !== null ? desejadaPendente : c.desejada;
+    $("desejada").textContent = `${fmt(mostrada)} °C`;
+    $("pendente").textContent = desejadaPendente !== null ? "Enviado, aguardando confirmação do ESP32…" : "";
+
+    // Ar-condicionado (sempre em texto)
+    const ligado = c.arEstado === "LIGADO";
+    const ae = $("arEstado");
+    ae.textContent = c.arEstado ? `Ar-condicionado: ${c.arEstado}` : "Ar-condicionado: —";
+    ae.className = "ar-estado " + (ligado ? "ligado" : "desligado");
+    const auto = c.arModo === "AUTO";
+    $("arModo").textContent = c.arModo ? `Modo: ${auto ? "Automático (liga sozinho acima da desejada)" : "Manual (você decide)"}` : "Modo: —";
+    $("modo").textContent = auto ? "Voltar para modo manual" : "Ativar modo automático";
+  }
+
+  // ---------- Comandos enviados (sem retain!) ----------
+  function enviar(sufixo, valor) {
+    if (!cliente || !cliente.connected || !selecionado) return;
+    cliente.publish(`casa/${selecionado}/${sufixo}`, String(valor), { qos: 1, retain: false });
+  }
+
+  function ajustar(delta) {
+    const c = comodos[selecionado];
+    const base = desejadaPendente !== null ? desejadaPendente : (c && !isNaN(c.desejada) ? c.desejada : 26);
+    const novo = Math.min(MAX, Math.max(MIN, Math.round((base + delta) / PASSO) * PASSO));
+    desejadaPendente = novo;
+    enviar("desejada/definir", novo.toFixed(1));
+    desenharPainel();
+  }
+
+  $("ligar").onclick = () => enviar("ar/comando", "ON");
+  $("desligar").onclick = () => enviar("ar/comando", "OFF");
+  $("modo").onclick = () => {
+    const c = comodos[selecionado];
+    enviar("ar/comando", c && c.arModo === "AUTO" ? "MANUAL" : "AUTO");
+  };
+  $("menos").onclick = () => ajustar(-PASSO);
+  $("mais").onclick = () => ajustar(PASSO);
+  $("salvarBroker").onclick = () => {
+    brokerUrl = $("broker").value.trim() || brokerPadrao;
+    usuario = $("usuario").value.trim() || "dashboard";
+    if ($("senha").value) senha = $("senha").value;
+    salvarLocal("broker", brokerUrl);
+    salvarLocal("usuario", usuario);
+    salvarLocal("senha", senha);
+    $("senha").value = "";
+    $("config").open = false;
+    conectar();
+  };
+
+  mostrarConexao(false, "Conectando…");
+  conectar();
+</script>
+</body>
+</html>

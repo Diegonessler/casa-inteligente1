@@ -1,0 +1,315 @@
+// =====================================================
+// Casa Inteligente - N3 IoT
+// ESP32-S3 + DHT22 + LED infravermelho (controla o ar)
+//          + LED comum no GPIO 6 (mostra o estado do ar)
+//
+// - Le temperatura e umidade e publica no broker MQTT
+// - Recebe do dashboard a TEMPERATURA DESEJADA
+// - Publica um ALERTA quando a temperatura passa da desejada
+// - Liga/desliga o ar-condicionado por INFRAVERMELHO:
+//     MANUAL -> so quando o usuario manda (ON / OFF)
+//     AUTO   -> liga sozinho acima da desejada
+// - Reconecta sozinho ao Wi-Fi e ao broker
+// - Broker na nuvem (EMQX Serverless) com TLS + usuario/senha
+// =====================================================
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <time.h>
+#include <PubSubClient.h>
+#include <DHT.h>
+#include <Preferences.h>
+#include <IRremoteESP8266.h>
+#include <IRsend.h>
+#include "config.h"
+#include "ca_cert.h"
+
+// ---------- Pinos (ESP32-S3) ----------
+#define PINO_DHT 4    // fio azul -> pino 2 do DHT22
+#define PINO_IR  5    // fio marrom -> resistor -> LED infravermelho
+#define PINO_LED 6    // LED comum (visivel) -> mostra "ar ligado"
+#define TIPO_DHT DHT22
+
+// ---------- Ar-condicionado (Electrolux, controle R51E/BG) ----------
+// Codigos COOLIX lidos do controle original com o receptor IR
+// (teste_receptor). LIGAR = modo frio, ventilador auto, 24 C.
+const uint64_t CODIGO_LIGAR    = 0xB2BF40;
+const uint64_t CODIGO_DESLIGAR = 0xB27BE0;
+
+// ---------- Temperatura desejada ----------
+const float DESEJADA_PADRAO = 26.0;  // usada na primeira vez
+const float DESEJADA_MIN    = 16.0;
+const float DESEJADA_MAX    = 32.0;
+// No modo AUTO, liga acima da desejada e so desliga quando
+// cair HISTERESE graus abaixo dela (evita liga-desliga sem parar)
+const float HISTERESE = 1.5;
+
+// ---------- Intervalos (em milissegundos) ----------
+const unsigned long INTERVALO_LEITURA = 5000;
+const unsigned long INTERVALO_WIFI    = 10000;
+const unsigned long INTERVALO_MQTT    = 5000;
+
+// ---------- Objetos ----------
+WiFiClientSecure espClient;  // conexao criptografada (TLS) com o broker
+PubSubClient mqtt(espClient);
+DHT dht(PINO_DHT, TIPO_DHT);
+IRsend emissorIR(PINO_IR);
+Preferences memoria;  // guarda a desejada e o modo mesmo sem energia
+
+// ---------- Estado do sistema ----------
+bool  arLigado            = false;
+bool  modoAutomatico      = false;  // padrao: so avisa, o usuario decide
+bool  alertaAtivo         = false;
+float temperaturaDesejada = DESEJADA_PADRAO;
+float ultimaTemperatura   = NAN;
+float ultimaUmidade       = NAN;
+
+unsigned long ultimaLeitura       = 0;
+unsigned long ultimaTentativaWifi = 0;
+unsigned long ultimaTentativaMqtt = 0;
+
+// -----------------------------------------------------
+// Monta o topico do comodo: casa/<COMODO>/<sufixo>
+// Ex.: topico("temperatura") -> "casa/quarto/temperatura"
+// -----------------------------------------------------
+String topico(const char* sufixo) {
+  return String("casa/") + COMODO + "/" + sufixo;
+}
+
+void publicar(const char* sufixo, const char* valor, bool retain = true) {
+  if (!mqtt.connected()) return;
+  mqtt.publish(topico(sufixo).c_str(), valor, retain);
+}
+
+void publicarNumero(const char* sufixo, float valor) {
+  char texto[10];
+  snprintf(texto, sizeof(texto), "%.1f", valor);
+  publicar(sufixo, texto);
+}
+
+// -----------------------------------------------------
+// Publica tudo o que o dashboard precisa saber
+// (retain = true: quem abrir o dashboard depois ja ve)
+// -----------------------------------------------------
+void publicarEstado() {
+  publicar("ar/estado", arLigado ? "LIGADO" : "DESLIGADO");
+  publicar("ar/modo", modoAutomatico ? "AUTO" : "MANUAL");
+  publicarNumero("desejada", temperaturaDesejada);
+  publicar("alerta", alertaAtivo ? "ACIMA" : "NORMAL");
+}
+
+// -----------------------------------------------------
+// Manda o comando infravermelho para o ar-condicionado
+// -----------------------------------------------------
+void enviarAr(bool ligar) {
+  // Manda para o ar o mesmo codigo que o controle original manda
+  emissorIR.sendCOOLIX(ligar ? CODIGO_LIGAR : CODIGO_DESLIGAR);
+  arLigado = ligar;
+  digitalWrite(PINO_LED, arLigado ? HIGH : LOW);  // atuador visivel
+  Serial.printf("Infravermelho enviado: ar %s\n", ligar ? "LIGADO" : "DESLIGADO");
+  publicar("ar/estado", arLigado ? "LIGADO" : "DESLIGADO");
+}
+
+// -----------------------------------------------------
+// Alerta: temperatura acima da desejada?
+// So publica quando muda, para nao repetir a mesma mensagem
+// -----------------------------------------------------
+void atualizarAlerta() {
+  if (isnan(ultimaTemperatura)) return;
+  bool acima = ultimaTemperatura > temperaturaDesejada;
+  if (acima == alertaAtivo) return;
+
+  alertaAtivo = acima;
+  Serial.printf("ALERTA: %s (%.1f C / desejada %.1f C)\n",
+                acima ? "ACIMA da desejada" : "normal",
+                ultimaTemperatura, temperaturaDesejada);
+  publicar("alerta", alertaAtivo ? "ACIMA" : "NORMAL");
+}
+
+// -----------------------------------------------------
+// Modo automatico: o proprio ESP32 decide
+// -----------------------------------------------------
+void controleAutomatico() {
+  if (!modoAutomatico) return;
+  if (isnan(ultimaTemperatura)) return;
+
+  if (!arLigado && ultimaTemperatura > temperaturaDesejada) {
+    enviarAr(true);
+  } else if (arLigado && ultimaTemperatura <= temperaturaDesejada - HISTERESE) {
+    enviarAr(false);
+  }
+}
+
+// -----------------------------------------------------
+// Mensagens que chegam do dashboard
+// -----------------------------------------------------
+void aoReceberMensagem(char* topicoRecebido, byte* payload, unsigned int tamanho) {
+  String msg;
+  for (unsigned int i = 0; i < tamanho; i++) msg += (char)payload[i];
+  msg.trim();
+  String t = topicoRecebido;
+  Serial.printf("Recebido [%s]: %s\n", topicoRecebido, msg.c_str());
+
+  // ---- Comando do ar: ON / OFF / AUTO / MANUAL ----
+  if (t == topico("ar/comando")) {
+    msg.toUpperCase();
+    if (msg == "ON") {
+      modoAutomatico = false;   // comando manual tira do automatico
+      enviarAr(true);
+    } else if (msg == "OFF") {
+      modoAutomatico = false;
+      enviarAr(false);
+    } else if (msg == "AUTO") {
+      modoAutomatico = true;
+      controleAutomatico();     // ja decide com a ultima temperatura
+    } else if (msg == "MANUAL") {
+      modoAutomatico = false;
+    } else {
+      Serial.println("Comando desconhecido, ignorado.");
+      return;
+    }
+    memoria.putBool("auto", modoAutomatico);
+    publicarEstado();
+    return;
+  }
+
+  // ---- Nova temperatura desejada ----
+  if (t == topico("desejada/definir")) {
+    float valor = msg.toFloat();  // texto invalido vira 0 e cai fora da faixa
+    if (valor < DESEJADA_MIN || valor > DESEJADA_MAX) {
+      Serial.println("Temperatura desejada fora da faixa, ignorada.");
+      return;
+    }
+    temperaturaDesejada = valor;
+    memoria.putFloat("desejada", temperaturaDesejada);
+    Serial.printf("Nova temperatura desejada: %.1f C\n", temperaturaDesejada);
+    atualizarAlerta();
+    controleAutomatico();
+    publicarEstado();  // confirma para o dashboard
+  }
+}
+
+// -----------------------------------------------------
+// Le o sensor sem travar o loop
+// -----------------------------------------------------
+void lerSensor() {
+  if (millis() - ultimaLeitura < INTERVALO_LEITURA) return;
+  ultimaLeitura = millis();
+
+  float temperatura = dht.readTemperature();
+  float umidade     = dht.readHumidity();
+
+  if (isnan(temperatura) || isnan(umidade)) {
+    Serial.println("Falha ao ler o DHT22 (confira os fios ou o resistor de 10k).");
+    return;  // nao publica leitura invalida
+  }
+
+  ultimaTemperatura = temperatura;
+  ultimaUmidade     = umidade;
+  Serial.printf("Temperatura: %.1f C | Umidade: %.1f %% | Desejada: %.1f C\n",
+                temperatura, umidade, temperaturaDesejada);
+
+  publicarNumero("temperatura", temperatura);
+  publicarNumero("umidade", umidade);
+
+  // Funcionam mesmo sem broker: a decisao e tomada aqui no ESP32
+  atualizarAlerta();
+  controleAutomatico();
+}
+
+// -----------------------------------------------------
+// Reconecta o Wi-Fi SEM travar o loop
+// -----------------------------------------------------
+void verificarWifi() {
+  if (WiFi.status() == WL_CONNECTED) {
+    // Acerta o relogio pela internet (NTP) uma unica vez,
+    // SO DEPOIS do Wi-Fi conectar (antes disso o ESP32 pode travar)
+    static bool relogioConfigurado = false;
+    if (!relogioConfigurado) {
+      configTime(0, 0, "pool.ntp.org", "time.google.com");
+      relogioConfigurado = true;
+    }
+    return;
+  }
+  if (millis() - ultimaTentativaWifi < INTERVALO_WIFI) return;
+
+  ultimaTentativaWifi = millis();
+  Serial.println("Wi-Fi desconectado. Tentando reconectar...");
+  WiFi.disconnect();
+  WiFi.begin(WIFI_SSID, WIFI_SENHA);
+}
+
+// -----------------------------------------------------
+// Reconecta ao broker MQTT SEM travar o loop
+// -----------------------------------------------------
+void verificarMqtt() {
+  if (WiFi.status() != WL_CONNECTED) return;
+  if (mqtt.connected()) return;
+  if (millis() - ultimaTentativaMqtt < INTERVALO_MQTT) return;
+
+  ultimaTentativaMqtt = millis();
+
+  // O TLS precisa do relogio certo para validar o certificado.
+  // O relogio e acertado pela internet (NTP) logo depois do Wi-Fi.
+  if (time(nullptr) < 1700000000) {
+    Serial.println("Aguardando acertar o relogio (NTP)...");
+    return;
+  }
+
+  Serial.print("Conectando ao broker... ");
+
+  String clientId = "esp32-casa-" + String((uint32_t)ESP.getEfuseMac(), HEX);
+  String topicoStatus = topico("status");
+
+  // Usuario/senha + Last Will: se o ESP32 cair, o BROKER publica "offline"
+  bool ok = mqtt.connect(clientId.c_str(), MQTT_USUARIO, MQTT_SENHA,
+                         topicoStatus.c_str(), 1, true, "offline");
+
+  if (ok) {
+    Serial.println("conectado!");
+    publicar("status", "online");
+    // Assina DE NOVO a cada reconexao
+    mqtt.subscribe(topico("ar/comando").c_str());
+    mqtt.subscribe(topico("desejada/definir").c_str());
+    publicarEstado();
+    if (!isnan(ultimaTemperatura)) {
+      publicarNumero("temperatura", ultimaTemperatura);
+      publicarNumero("umidade", ultimaUmidade);
+    }
+  } else {
+    Serial.printf("falhou (codigo %d)\n", mqtt.state());
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  delay(500);
+  Serial.println("\n=== Casa Inteligente - iniciando ===");
+
+  // Recupera o que foi salvo antes de desligar
+  memoria.begin("casa", false);
+  temperaturaDesejada = memoria.getFloat("desejada", DESEJADA_PADRAO);
+  modoAutomatico      = memoria.getBool("auto", false);
+  Serial.printf("Comodo: %s | Desejada: %.1f C | Modo: %s\n",
+                COMODO, temperaturaDesejada, modoAutomatico ? "AUTO" : "MANUAL");
+
+  pinMode(PINO_LED, OUTPUT);
+  digitalWrite(PINO_LED, LOW);  // comeca com o ar desligado
+
+  emissorIR.begin();
+  dht.begin();
+
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(WIFI_SSID, WIFI_SENHA);
+  ultimaTentativaWifi = millis();
+
+  espClient.setCACert(CA_CERT);  // so aceita o broker com certificado valido
+  mqtt.setServer(MQTT_BROKER, MQTT_PORTA);
+  mqtt.setCallback(aoReceberMensagem);
+}
+
+void loop() {
+  verificarWifi();
+  verificarMqtt();
+  mqtt.loop();   // processa mensagens recebidas e mantem a conexao
+  lerSensor();
+}

@@ -1,1 +1,82 @@
-# casa-inteligente1
+# Casa Inteligente — N3 IoT
+
+Sistema IoT que mede a temperatura de um cômodo, avisa quando passa da temperatura desejada e liga ou desliga o ar-condicionado de verdade (por infravermelho) a partir de um dashboard no celular.
+
+**Dashboard:** https://diegonessler.github.io/casa-inteligente1/
+
+## Como funciona
+
+```
+                         EMQX Serverless (broker MQTT na nuvem)
+                         TLS + usuário e senha
+                    ┌──────────────────────────────────────┐
+  ESP32-S3          │                                      │      Dashboard (navegador/celular)
+  DHT22 (sensor) ──►│  casa/quarto/temperatura   ─────────►│──►  temperatura, umidade
+  LED IR (ar)       │  casa/quarto/umidade       ─────────►│──►  "Dispositivo online/offline"
+  LED comum         │  casa/quarto/status (Last Will)  ───►│──►  alerta "acima da desejada"
+                    │  casa/quarto/alerta        ─────────►│──►  "Ar-condicionado: LIGADO"
+                    │  casa/quarto/desejada      ─────────►│
+                    │  casa/quarto/ar/estado     ─────────►│
+                    │  casa/quarto/ar/modo       ─────────►│
+                    │                                      │
+                 ◄──│  casa/quarto/ar/comando    ◄─────────│◄──  botões Ligar / Desligar / Automático
+                 ◄──│  casa/quarto/desejada/definir ◄──────│◄──  botões − / +
+                    └──────────────────────────────────────┘
+        porta 8883 (MQTT + TLS)                  porta 8084 (WebSocket + TLS)
+```
+
+| Tópico | Sentido | Valores | Retain |
+|---|---|---|---|
+| `casa/<comodo>/temperatura` | ESP32 → dashboard | ex. `26.1` (°C) | sim |
+| `casa/<comodo>/umidade` | ESP32 → dashboard | ex. `71.8` (%) | sim |
+| `casa/<comodo>/status` | ESP32 → dashboard | `online` / `offline` (Last Will) | sim |
+| `casa/<comodo>/alerta` | ESP32 → dashboard | `ACIMA` / `NORMAL` | sim |
+| `casa/<comodo>/desejada` | ESP32 → dashboard | desejada confirmada, ex. `27.0` | sim |
+| `casa/<comodo>/ar/estado` | ESP32 → dashboard | `LIGADO` / `DESLIGADO` | sim |
+| `casa/<comodo>/ar/modo` | ESP32 → dashboard | `MANUAL` / `AUTO` | sim |
+| `casa/<comodo>/ar/comando` | dashboard → ESP32 | `ON` / `OFF` / `AUTO` / `MANUAL` | **não** |
+| `casa/<comodo>/desejada/definir` | dashboard → ESP32 | ex. `25.5` (16 a 32) | **não** |
+
+O estado do ar mostrado no dashboard vem sempre do ESP32 (que confirma o que fez), e não do botão. O infravermelho só vai num sentido, então "LIGADO" significa que o ESP32 enviou o comando.
+
+## Por que o EMQX Serverless
+
+O broker precisava funcionar fora de casa (na apresentação o ESP32 e o celular ficam em outra rede, sem o PC). O Mosquitto local só funciona na mesma rede do PC. O EMQX Serverless tem plano gratuito, conexão criptografada (TLS) e usuário/senha, então só a equipe acessa. O limite de gastos está em US$ 0.
+
+## Hardware
+
+| Peça | Pino do ESP32-S3 |
+|---|---|
+| DHT22 — pino 1 (VCC) | 3V3 |
+| DHT22 — pino 2 (dados) + resistor 10 kΩ para o 3V3 | GPIO 4 |
+| DHT22 — pino 4 (GND) | GND |
+| LED infravermelho + resistor 120 Ω (apontado para o ar) | GPIO 5 |
+| LED comum + resistor 120 Ω ("ar ligado") | GPIO 6 |
+| Receptor IR (só para descobrir os códigos do controle) | GPIO 7 |
+
+Ar-condicionado Electrolux, controle R51E/BG: protocolo **COOLIX**, ligar `0xB2BF40`, desligar `0xB27BE0` (lidos do controle original com `testes/teste_receptor`).
+
+## Passo a passo para montar e ligar
+
+1. Monte o circuito da tabela acima.
+2. Na Arduino IDE, instale a placa **esp32 (Espressif)** e escolha **ESP32S3 Dev Module** (USB CDC On Boot: Enabled, Flash 16MB, PSRAM OPI).
+3. Instale as bibliotecas **PubSubClient** (Nick O'Leary), **DHT sensor library** (Adafruit) e **IRremoteESP8266** (versão do GitHub, em ZIP).
+4. Crie um deployment **EMQX Serverless** e dois usuários em *Access Control → Authentication*: um para o ESP32 e outro para o dashboard.
+5. Em `casa_inteligente/`, copie `config.example.h` para `config.h` e preencha Wi-Fi (2.4 GHz), endereço do broker, usuário e senha do ESP32.
+6. Abra `casa_inteligente/casa_inteligente.ino` e faça o upload.
+7. Abra o dashboard, preencha usuário e senha do dashboard em **Configurar broker** e clique em **Conectar**.
+
+## Reconexão
+
+- Wi-Fi e broker são verificados no `loop()` com `millis()`, sem travar: Wi-Fi a cada 10 s e broker a cada 5 s.
+- Ao reconectar, o ESP32 assina os tópicos de novo e republica o estado.
+- Se o ESP32 cair, o broker publica `offline` em `status` (Last Will).
+- O alerta e o modo automático continuam funcionando sem broker, porque a decisão é tomada no ESP32.
+
+## Estrutura
+
+```
+casa_inteligente/   código do ESP32 (config.h fica só no PC, nunca no Git)
+dashboard/          página do dashboard (HTML + MQTT.js)
+testes/             testes usados para descobrir o protocolo do ar
+```
