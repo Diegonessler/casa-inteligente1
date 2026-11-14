@@ -112,7 +112,8 @@ void publicarEstado() {
 // Ex.: 24 C -> 0xB2BF00 | (0b0100 << 4) = 0xB2BF40
 // -----------------------------------------------------
 uint64_t codigoLigar(int temperatura) {
-  temperatura = constrain(temperatura, 17, 30);
+  if (temperatura < 17) temperatura = 17;
+  if (temperatura > 30) temperatura = 30;
   return CODIGO_BASE_FRIO | ((uint64_t)TABELA_TEMP_COOLIX[temperatura - 17] << 4);
 }
 
@@ -314,8 +315,10 @@ void setup() {
 
   // Recupera o que foi salvo antes de desligar
   memoria.begin("casa", false);
-  temperaturaDesejada = constrain(round(memoria.getFloat("desejada", DESEJADA_PADRAO)),
-                                  DESEJADA_MIN, DESEJADA_MAX);
+  temperaturaDesejada = round(memoria.getFloat("desejada", DESEJADA_PADRAO));
+  if (temperaturaDesejada < DESEJADA_MIN || temperaturaDesejada > DESEJADA_MAX) {
+    temperaturaDesejada = DESEJADA_PADRAO;  // valor antigo fora da faixa do ar
+  }
   modoAutomatico      = memoria.getBool("auto", false);
   Serial.printf("Comodo: %s | Desejada: %.1f C | Modo: %s\n",
                 COMODO, temperaturaDesejada, modoAutomatico ? "AUTO" : "MANUAL");
