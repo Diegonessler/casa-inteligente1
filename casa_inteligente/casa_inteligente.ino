@@ -4,7 +4,7 @@
 //          + LED comum no GPIO 6 (mostra o estado do ar)
 //
 // - Le temperatura e umidade e publica no broker MQTT
-// - Recebe do dashboard a TEMPERATURA DESEJADA
+// - Recebe do dashboard a TEMPERATURA DESEJADA (que tambem vai para o ar)
 // - Publica um ALERTA quando a temperatura passa da desejada
 // - Liga/desliga o ar-condicionado por INFRAVERMELHO:
 //     MANUAL -> so quando o usuario manda (ON / OFF)
@@ -30,15 +30,25 @@
 #define TIPO_DHT DHT22
 
 // ---------- Ar-condicionado (Electrolux, controle R51E/BG) ----------
-// Codigos COOLIX lidos do controle original com o receptor IR
-// (teste_receptor). LIGAR = modo frio, ventilador auto, 24 C.
-const uint64_t CODIGO_LIGAR    = 0xB2BF40;
-const uint64_t CODIGO_DESLIGAR = 0xB27BE0;
+// Protocolo COOLIX, descoberto com o receptor IR (teste_receptor).
+// Codigo lido do controle: LIGAR a 24 C = 0xB2BF40, DESLIGAR = 0xB27BE0.
+//   0xB2       -> cabecalho fixo do COOLIX
+//   0xBF       -> ventilador automatico
+//   0x?0       -> temperatura (4 bits de cima) + modo frio (00)
+const uint64_t CODIGO_DESLIGAR  = 0xB27BE0;
+const uint64_t CODIGO_BASE_FRIO = 0xB2BF00;  // so falta a temperatura
+// Como o COOLIX escreve cada temperatura (17 a 30 C), tabela da
+// biblioteca IRremoteESP8266 (kCoolixTempMap). 24 C = 0b0100 -> 0xB2BF40
+const uint8_t TABELA_TEMP_COOLIX[14] = {
+  0b0000, 0b0001, 0b0011, 0b0010, 0b0110, 0b0111, 0b0101,  // 17 a 23 C
+  0b0100, 0b1100, 0b1101, 0b1001, 0b1000, 0b1010, 0b1011   // 24 a 30 C
+};
 
 // ---------- Temperatura desejada ----------
-const float DESEJADA_PADRAO = 26.0;  // usada na primeira vez
-const float DESEJADA_MIN    = 16.0;
-const float DESEJADA_MAX    = 32.0;
+// E a temperatura que o ar usa. O ar aceita de 17 a 30 C, de 1 em 1.
+const float DESEJADA_PADRAO = 24.0;  // usada na primeira vez
+const float DESEJADA_MIN    = 17.0;
+const float DESEJADA_MAX    = 30.0;
 // No modo AUTO, liga acima da desejada e so desliga quando
 // cair HISTERESE graus abaixo dela (evita liga-desliga sem parar)
 const float HISTERESE = 1.5;
@@ -98,14 +108,28 @@ void publicarEstado() {
 }
 
 // -----------------------------------------------------
+// Monta o codigo COOLIX de LIGAR na temperatura desejada
+// Ex.: 24 C -> 0xB2BF00 | (0b0100 << 4) = 0xB2BF40
+// -----------------------------------------------------
+uint64_t codigoLigar(int temperatura) {
+  temperatura = constrain(temperatura, 17, 30);
+  return CODIGO_BASE_FRIO | ((uint64_t)TABELA_TEMP_COOLIX[temperatura - 17] << 4);
+}
+
+// -----------------------------------------------------
 // Manda o comando infravermelho para o ar-condicionado
 // -----------------------------------------------------
 void enviarAr(bool ligar) {
-  // Manda para o ar o mesmo codigo que o controle original manda
-  emissorIR.sendCOOLIX(ligar ? CODIGO_LIGAR : CODIGO_DESLIGAR);
+  if (ligar) {
+    int temp = (int)temperaturaDesejada;
+    emissorIR.sendCOOLIX(codigoLigar(temp));
+    Serial.printf("Infravermelho enviado: ar LIGADO a %d C\n", temp);
+  } else {
+    emissorIR.sendCOOLIX(CODIGO_DESLIGAR);
+    Serial.println("Infravermelho enviado: ar DESLIGADO");
+  }
   arLigado = ligar;
   digitalWrite(PINO_LED, arLigado ? HIGH : LOW);  // atuador visivel
-  Serial.printf("Infravermelho enviado: ar %s\n", ligar ? "LIGADO" : "DESLIGADO");
   publicar("ar/estado", arLigado ? "LIGADO" : "DESLIGADO");
 }
 
@@ -174,14 +198,17 @@ void aoReceberMensagem(char* topicoRecebido, byte* payload, unsigned int tamanho
 
   // ---- Nova temperatura desejada ----
   if (t == topico("desejada/definir")) {
-    float valor = msg.toFloat();  // texto invalido vira 0 e cai fora da faixa
-    if (valor < DESEJADA_MIN || valor > DESEJADA_MAX) {
+    float valor = round(msg.toFloat());  // o ar so aceita graus inteiros
+    if (valor < DESEJADA_MIN || valor > DESEJADA_MAX) {  // texto invalido vira 0
       Serial.println("Temperatura desejada fora da faixa, ignorada.");
       return;
     }
     temperaturaDesejada = valor;
     memoria.putFloat("desejada", temperaturaDesejada);
-    Serial.printf("Nova temperatura desejada: %.1f C\n", temperaturaDesejada);
+    Serial.printf("Nova temperatura desejada: %.0f C\n", temperaturaDesejada);
+    // Se o ar ja esta ligado, muda a temperatura dele na hora
+    // (igual a apertar as setas do controle)
+    if (arLigado) enviarAr(true);
     atualizarAlerta();
     controleAutomatico();
     publicarEstado();  // confirma para o dashboard
@@ -287,7 +314,8 @@ void setup() {
 
   // Recupera o que foi salvo antes de desligar
   memoria.begin("casa", false);
-  temperaturaDesejada = memoria.getFloat("desejada", DESEJADA_PADRAO);
+  temperaturaDesejada = constrain(round(memoria.getFloat("desejada", DESEJADA_PADRAO)),
+                                  DESEJADA_MIN, DESEJADA_MAX);
   modoAutomatico      = memoria.getBool("auto", false);
   Serial.printf("Comodo: %s | Desejada: %.1f C | Modo: %s\n",
                 COMODO, temperaturaDesejada, modoAutomatico ? "AUTO" : "MANUAL");

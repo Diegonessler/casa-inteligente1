@@ -187,8 +187,8 @@
           <path id="arco" fill="none" stroke="url(#grad)" stroke-width="18" stroke-linecap="round"/>
           <circle id="marcaAtual" r="5" fill="var(--text)"/>
           <circle id="botaoArraste" r="14" fill="var(--card)" stroke="var(--accent)" stroke-width="4"/>
-          <text id="minTxt" font-size="11" fill="var(--muted)" text-anchor="middle">16°</text>
-          <text id="maxTxt" font-size="11" fill="var(--muted)" text-anchor="middle">32°</text>
+          <text id="minTxt" font-size="11" fill="var(--muted)" text-anchor="middle">17°</text>
+          <text id="maxTxt" font-size="11" fill="var(--muted)" text-anchor="middle">30°</text>
         </svg>
         <div class="centro">
           <div class="atual" id="temperatura">--<small>°C</small></div>
@@ -200,7 +200,7 @@
       <div class="ajuste">
         <button id="menos" aria-label="Diminuir temperatura desejada">−</button>
         <div>
-          <div class="rotulo" style="text-align:center">Desejada</div>
+          <div class="rotulo" style="text-align:center">Desejada (ar)</div>
           <div class="valor" id="desejada">--</div>
         </div>
         <button id="mais" aria-label="Aumentar temperatura desejada">+</button>
@@ -258,7 +258,8 @@
 <script src="mqtt.min.js"></script>
 <script>
   // ================= Configuração =================
-  const PASSO = 0.5, MIN = 16, MAX = 32;
+  // O ar aceita de 17 a 30 °C, de 1 em 1 grau
+  const PASSO = 1, MIN = 17, MAX = 30;
 
   // Cômodos que sempre aparecem. Um ESP32 com outro nome aparece sozinho.
   const COMODOS_PADRAO = ["sala", "quarto", "cozinha", "escritorio"];
@@ -426,7 +427,7 @@
     const al = $("alerta");
     if (c.alerta === "ACIMA") {
       al.className = "alerta acima";
-      al.textContent = `⚠️ Acima da desejada: ${fmt(c.temperatura)} °C (desejada ${fmt(c.desejada)} °C)`;
+      al.textContent = `⚠️ Acima da desejada: ${fmt(c.temperatura)} °C (desejada ${Math.round(c.desejada)} °C)`;
       if (!c.avisado && navigator.vibrate) { try { navigator.vibrate(300); } catch (e) {} }
       c.avisado = true;
     } else if (c.alerta === "NORMAL") {
@@ -440,8 +441,9 @@
 
     // Temperatura desejada (termostato)
     const mostrada = desejadaPendente !== null ? desejadaPendente : c.desejada;
-    $("desejada").textContent = `${fmt(mostrada)} °C`;
-    $("pendente").textContent = desejadaPendente !== null ? "Enviando ao ESP32…" : "";
+    $("desejada").textContent = (mostrada === undefined || isNaN(mostrada)) ? "--" : `${Math.round(mostrada)} °C`;
+    $("pendente").textContent = desejadaPendente !== null ? "Enviando ao ESP32…"
+      : (c.arEstado === "LIGADO" ? "O ar está nessa temperatura" : "O ar liga nessa temperatura");
     desenharTermostato(mostrada, c.temperatura);
 
     // Ar-condicionado (sempre em texto)
@@ -524,11 +526,11 @@
     desejadaPendente = Math.min(MAX, Math.max(MIN, valor));
     desenhar();
     clearTimeout(timerEnvio);
-    timerEnvio = setTimeout(() => enviar("desejada/definir", desejadaPendente.toFixed(1)), 600);
+    timerEnvio = setTimeout(() => enviar("desejada/definir", String(Math.round(desejadaPendente))), 600);
   }
   function ajustar(delta) {
     const c = comodos[selecionado];
-    const base = desejadaPendente !== null ? desejadaPendente : (c && !isNaN(c.desejada) ? c.desejada : 26);
+    const base = desejadaPendente !== null ? desejadaPendente : (c && !isNaN(c.desejada) ? c.desejada : 24);
     escolherDesejada(Math.round((base + delta) / PASSO) * PASSO);
   }
 

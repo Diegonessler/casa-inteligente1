@@ -54,7 +54,7 @@ O broker precisava funcionar fora de casa (na apresentação o ESP32 e o celular
 | LED comum + resistor 120 Ω ("ar ligado") | GPIO 6 |
 | Receptor IR (só para descobrir os códigos do controle) | GPIO 7 |
 
-Ar-condicionado Electrolux, controle R51E/BG: protocolo **COOLIX**, ligar `0xB2BF40`, desligar `0xB27BE0` (lidos do controle original com `testes/teste_receptor`).
+Ar-condicionado Electrolux, controle R51E/BG: protocolo **COOLIX** (descoberto com `testes/teste_receptor`). Desligar = `0xB27BE0`. Ligar = `0xB2BF00` + temperatura nos 4 bits de cima do último byte (24 °C = `0xB2BF40`, igual ao controle original). A temperatura desejada do dashboard (17 a 30 °C) é a temperatura usada pelo ar.
 
 ## Passo a passo para montar e ligar
 
