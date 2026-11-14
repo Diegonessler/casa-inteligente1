@@ -4,8 +4,9 @@
 //          + LED comum no GPIO 6 (mostra o estado do ar)
 //
 // - Le temperatura e umidade e publica no broker MQTT
-// - Recebe do dashboard a TEMPERATURA DESEJADA (que tambem vai para o ar)
-// - Publica um ALERTA quando a temperatura passa da desejada
+// - Recebe do dashboard dois valores:
+//     LIMITE (desejada) -> acima dele da ALERTA e, no AUTO, liga o ar
+//     TEMPERATURA DO AR -> em quantos graus o ar vai trabalhar
 // - Liga/desliga o ar-condicionado por INFRAVERMELHO:
 //     MANUAL -> so quando o usuario manda (ON / OFF)
 //     AUTO   -> liga sozinho acima da desejada
@@ -44,11 +45,17 @@ const uint8_t TABELA_TEMP_COOLIX[14] = {
   0b0100, 0b1100, 0b1101, 0b1001, 0b1000, 0b1010, 0b1011   // 24 a 30 C
 };
 
-// ---------- Temperatura desejada ----------
-// E a temperatura que o ar usa. O ar aceita de 17 a 30 C, de 1 em 1.
-const float DESEJADA_PADRAO = 24.0;  // usada na primeira vez
-const float DESEJADA_MIN    = 17.0;
-const float DESEJADA_MAX    = 30.0;
+// ---------- Limite (temperatura desejada) ----------
+// Acima dele: alerta e, no modo AUTO, o ar liga.
+const float DESEJADA_PADRAO = 27.0;  // usada na primeira vez
+const float DESEJADA_MIN    = 16.0;
+const float DESEJADA_MAX    = 32.0;
+
+// ---------- Temperatura do ar ----------
+// Em quantos graus o ar trabalha. O ar aceita de 17 a 30 C, de 1 em 1.
+const int TEMP_AR_PADRAO = 22;
+const int TEMP_AR_MIN    = 17;
+const int TEMP_AR_MAX    = 30;
 // No modo AUTO, liga acima da desejada e so desliga quando
 // cair HISTERESE graus abaixo dela (evita liga-desliga sem parar)
 const float HISTERESE = 1.5;
@@ -69,7 +76,8 @@ Preferences memoria;  // guarda a desejada e o modo mesmo sem energia
 bool  arLigado            = false;
 bool  modoAutomatico      = false;  // padrao: so avisa, o usuario decide
 bool  alertaAtivo         = false;
-float temperaturaDesejada = DESEJADA_PADRAO;
+float temperaturaDesejada = DESEJADA_PADRAO;  // limite
+int   temperaturaAr       = TEMP_AR_PADRAO;   // temperatura do ar
 float ultimaTemperatura   = NAN;
 float ultimaUmidade       = NAN;
 
@@ -104,11 +112,12 @@ void publicarEstado() {
   publicar("ar/estado", arLigado ? "LIGADO" : "DESLIGADO");
   publicar("ar/modo", modoAutomatico ? "AUTO" : "MANUAL");
   publicarNumero("desejada", temperaturaDesejada);
+  publicarNumero("ar/temperatura", temperaturaAr);
   publicar("alerta", alertaAtivo ? "ACIMA" : "NORMAL");
 }
 
 // -----------------------------------------------------
-// Monta o codigo COOLIX de LIGAR na temperatura desejada
+// Monta o codigo COOLIX de LIGAR na temperatura do ar
 // Ex.: 24 C -> 0xB2BF00 | (0b0100 << 4) = 0xB2BF40
 // -----------------------------------------------------
 uint64_t codigoLigar(int temperatura) {
@@ -122,9 +131,8 @@ uint64_t codigoLigar(int temperatura) {
 // -----------------------------------------------------
 void enviarAr(bool ligar) {
   if (ligar) {
-    int temp = (int)temperaturaDesejada;
-    emissorIR.sendCOOLIX(codigoLigar(temp));
-    Serial.printf("Infravermelho enviado: ar LIGADO a %d C\n", temp);
+    emissorIR.sendCOOLIX(codigoLigar(temperaturaAr));
+    Serial.printf("Infravermelho enviado: ar LIGADO a %d C\n", temperaturaAr);
   } else {
     emissorIR.sendCOOLIX(CODIGO_DESLIGAR);
     Serial.println("Infravermelho enviado: ar DESLIGADO");
@@ -197,21 +205,35 @@ void aoReceberMensagem(char* topicoRecebido, byte* payload, unsigned int tamanho
     return;
   }
 
-  // ---- Nova temperatura desejada ----
+  // ---- Novo limite (temperatura desejada) ----
   if (t == topico("desejada/definir")) {
-    float valor = round(msg.toFloat());  // o ar so aceita graus inteiros
-    if (valor < DESEJADA_MIN || valor > DESEJADA_MAX) {  // texto invalido vira 0
-      Serial.println("Temperatura desejada fora da faixa, ignorada.");
+    float valor = msg.toFloat();  // texto invalido vira 0 e cai fora da faixa
+    if (valor < DESEJADA_MIN || valor > DESEJADA_MAX) {
+      Serial.println("Limite fora da faixa, ignorado.");
       return;
     }
     temperaturaDesejada = valor;
     memoria.putFloat("desejada", temperaturaDesejada);
-    Serial.printf("Nova temperatura desejada: %.0f C\n", temperaturaDesejada);
+    Serial.printf("Novo limite: %.1f C\n", temperaturaDesejada);
+    atualizarAlerta();
+    controleAutomatico();
+    publicarEstado();  // confirma para o dashboard
+    return;
+  }
+
+  // ---- Nova temperatura do ar ----
+  if (t == topico("ar/temperatura/definir")) {
+    int valor = (int)round(msg.toFloat());  // o ar so aceita graus inteiros
+    if (valor < TEMP_AR_MIN || valor > TEMP_AR_MAX) {  // texto invalido vira 0
+      Serial.println("Temperatura do ar fora da faixa, ignorada.");
+      return;
+    }
+    temperaturaAr = valor;
+    memoria.putInt("tempAr", temperaturaAr);
+    Serial.printf("Nova temperatura do ar: %d C\n", temperaturaAr);
     // Se o ar ja esta ligado, muda a temperatura dele na hora
     // (igual a apertar as setas do controle)
     if (arLigado) enviarAr(true);
-    atualizarAlerta();
-    controleAutomatico();
     publicarEstado();  // confirma para o dashboard
   }
 }
@@ -233,7 +255,7 @@ void lerSensor() {
 
   ultimaTemperatura = temperatura;
   ultimaUmidade     = umidade;
-  Serial.printf("Temperatura: %.1f C | Umidade: %.1f %% | Desejada: %.1f C\n",
+  Serial.printf("Temperatura: %.1f C | Umidade: %.1f %% | Limite: %.1f C\n",
                 temperatura, umidade, temperaturaDesejada);
 
   publicarNumero("temperatura", temperatura);
@@ -298,6 +320,7 @@ void verificarMqtt() {
     // Assina DE NOVO a cada reconexao
     mqtt.subscribe(topico("ar/comando").c_str());
     mqtt.subscribe(topico("desejada/definir").c_str());
+    mqtt.subscribe(topico("ar/temperatura/definir").c_str());
     publicarEstado();
     if (!isnan(ultimaTemperatura)) {
       publicarNumero("temperatura", ultimaTemperatura);
@@ -315,13 +338,18 @@ void setup() {
 
   // Recupera o que foi salvo antes de desligar
   memoria.begin("casa", false);
-  temperaturaDesejada = round(memoria.getFloat("desejada", DESEJADA_PADRAO));
+  temperaturaDesejada = memoria.getFloat("desejada", DESEJADA_PADRAO);
   if (temperaturaDesejada < DESEJADA_MIN || temperaturaDesejada > DESEJADA_MAX) {
-    temperaturaDesejada = DESEJADA_PADRAO;  // valor antigo fora da faixa do ar
+    temperaturaDesejada = DESEJADA_PADRAO;
   }
-  modoAutomatico      = memoria.getBool("auto", false);
-  Serial.printf("Comodo: %s | Desejada: %.1f C | Modo: %s\n",
-                COMODO, temperaturaDesejada, modoAutomatico ? "AUTO" : "MANUAL");
+  temperaturaAr = memoria.getInt("tempAr", TEMP_AR_PADRAO);
+  if (temperaturaAr < TEMP_AR_MIN || temperaturaAr > TEMP_AR_MAX) {
+    temperaturaAr = TEMP_AR_PADRAO;
+  }
+  modoAutomatico = memoria.getBool("auto", false);
+  Serial.printf("Comodo: %s | Limite: %.1f C | Ar: %d C | Modo: %s\n",
+                COMODO, temperaturaDesejada, temperaturaAr,
+                modoAutomatico ? "AUTO" : "MANUAL");
 
   pinMode(PINO_LED, OUTPUT);
   digitalWrite(PINO_LED, LOW);  // comeca com o ar desligado

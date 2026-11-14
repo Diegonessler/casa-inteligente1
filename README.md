@@ -20,7 +20,8 @@ Sistema IoT que mede a temperatura de um cômodo, avisa quando passa da temperat
                     │  casa/quarto/ar/modo       ─────────►│
                     │                                      │
                  ◄──│  casa/quarto/ar/comando    ◄─────────│◄──  botões Ligar / Desligar / Automático
-                 ◄──│  casa/quarto/desejada/definir ◄──────│◄──  botões − / +
+                 ◄──│  casa/quarto/desejada/definir ◄──────│◄──  termostato (limite)
+                 ◄──│  casa/quarto/ar/temperatura/definir ◄│◄──  − / + do ar
                     └──────────────────────────────────────┘
         porta 8883 (MQTT + TLS)                  porta 8084 (WebSocket + TLS)
 ```
@@ -31,11 +32,13 @@ Sistema IoT que mede a temperatura de um cômodo, avisa quando passa da temperat
 | `casa/<comodo>/umidade` | ESP32 → dashboard | ex. `71.8` (%) | sim |
 | `casa/<comodo>/status` | ESP32 → dashboard | `online` / `offline` (Last Will) | sim |
 | `casa/<comodo>/alerta` | ESP32 → dashboard | `ACIMA` / `NORMAL` | sim |
-| `casa/<comodo>/desejada` | ESP32 → dashboard | desejada confirmada, ex. `27.0` | sim |
+| `casa/<comodo>/desejada` | ESP32 → dashboard | limite confirmado, ex. `27.0` | sim |
+| `casa/<comodo>/ar/temperatura` | ESP32 → dashboard | temperatura do ar confirmada, ex. `22.0` | sim |
 | `casa/<comodo>/ar/estado` | ESP32 → dashboard | `LIGADO` / `DESLIGADO` | sim |
 | `casa/<comodo>/ar/modo` | ESP32 → dashboard | `MANUAL` / `AUTO` | sim |
 | `casa/<comodo>/ar/comando` | dashboard → ESP32 | `ON` / `OFF` / `AUTO` / `MANUAL` | **não** |
-| `casa/<comodo>/desejada/definir` | dashboard → ESP32 | ex. `25.5` (16 a 32) | **não** |
+| `casa/<comodo>/desejada/definir` | dashboard → ESP32 | limite, ex. `27.0` (16 a 32) | **não** |
+| `casa/<comodo>/ar/temperatura/definir` | dashboard → ESP32 | temperatura do ar, ex. `22` (17 a 30) | **não** |
 
 O estado do ar mostrado no dashboard vem sempre do ESP32 (que confirma o que fez), e não do botão. O infravermelho só vai num sentido, então "LIGADO" significa que o ESP32 enviou o comando.
 
@@ -54,7 +57,7 @@ O broker precisava funcionar fora de casa (na apresentação o ESP32 e o celular
 | LED comum + resistor 120 Ω ("ar ligado") | GPIO 6 |
 | Receptor IR (só para descobrir os códigos do controle) | GPIO 7 |
 
-Ar-condicionado Electrolux, controle R51E/BG: protocolo **COOLIX** (descoberto com `testes/teste_receptor`). Desligar = `0xB27BE0`. Ligar = `0xB2BF00` + temperatura nos 4 bits de cima do último byte (24 °C = `0xB2BF40`, igual ao controle original). A temperatura desejada do dashboard (17 a 30 °C) é a temperatura usada pelo ar.
+Ar-condicionado Electrolux, controle R51E/BG: protocolo **COOLIX** (descoberto com `testes/teste_receptor`). Desligar = `0xB27BE0`. Ligar = `0xB2BF00` + temperatura nos 4 bits de cima do último byte (24 °C = `0xB2BF40`, igual ao controle original). São dois valores: o **limite** (termostato, 16 a 32 °C), acima do qual o ESP32 dá alerta e, no modo automático, liga o ar; e a **temperatura do ar** (17 a 30 °C), em que o ar trabalha. Mudar a temperatura do ar com ele ligado envia o novo código na hora.
 
 ## Passo a passo para montar e ligar
 

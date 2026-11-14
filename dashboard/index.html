@@ -125,6 +125,10 @@
   @media (prefers-reduced-motion: reduce) { .ventilador.ligado svg { animation: none; } }
   .ar-estado { font-size: 20px; font-weight: 700; }
   .ar-estado.ligado { color: var(--cool); }
+  .temp-ar { display: flex; justify-content: space-between; align-items: center; margin-top: 16px; padding: 12px 14px; background: var(--card-2); border-radius: 14px; }
+  .valor-ar { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .passo { display: flex; gap: 8px; }
+  .passo button { width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--line); background: var(--card); font-size: 22px; line-height: 1; }
   .botoes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 16px; }
   .botoes button { border: 0; border-radius: 14px; padding: 14px; font-weight: 600; }
   .b-ligar { background: var(--cool); color: #fff; }
@@ -187,8 +191,8 @@
           <path id="arco" fill="none" stroke="url(#grad)" stroke-width="18" stroke-linecap="round"/>
           <circle id="marcaAtual" r="5" fill="var(--text)"/>
           <circle id="botaoArraste" r="14" fill="var(--card)" stroke="var(--accent)" stroke-width="4"/>
-          <text id="minTxt" font-size="11" fill="var(--muted)" text-anchor="middle">17°</text>
-          <text id="maxTxt" font-size="11" fill="var(--muted)" text-anchor="middle">30°</text>
+          <text id="minTxt" font-size="11" fill="var(--muted)" text-anchor="middle">16°</text>
+          <text id="maxTxt" font-size="11" fill="var(--muted)" text-anchor="middle">32°</text>
         </svg>
         <div class="centro">
           <div class="atual" id="temperatura">--<small>°C</small></div>
@@ -200,7 +204,7 @@
       <div class="ajuste">
         <button id="menos" aria-label="Diminuir temperatura desejada">−</button>
         <div>
-          <div class="rotulo" style="text-align:center">Desejada (ar)</div>
+          <div class="rotulo" style="text-align:center">Limite</div>
           <div class="valor" id="desejada">--</div>
         </div>
         <button id="mais" aria-label="Aumentar temperatura desejada">+</button>
@@ -226,6 +230,17 @@
           <div class="ar-estado" id="arEstado">—</div>
         </div>
       </div>
+      <div class="temp-ar">
+        <div>
+          <div class="rotulo">Temperatura do ar</div>
+          <div class="valor-ar" id="arTemp">--</div>
+        </div>
+        <div class="passo">
+          <button id="arMenos" aria-label="Diminuir temperatura do ar">−</button>
+          <button id="arMais" aria-label="Aumentar temperatura do ar">+</button>
+        </div>
+      </div>
+      <div class="pendente" id="arPendente" style="text-align:left"></div>
       <div class="botoes">
         <button class="b-ligar" id="ligar">Ligar</button>
         <button class="b-desligar" id="desligar">Desligar</button>
@@ -258,8 +273,10 @@
 <script src="mqtt.min.js"></script>
 <script>
   // ================= Configuração =================
-  // O ar aceita de 17 a 30 °C, de 1 em 1 grau
-  const PASSO = 1, MIN = 17, MAX = 30;
+  // Limite (termostato): 16 a 32 °C, de 0,5 em 0,5
+  const PASSO = 0.5, MIN = 16, MAX = 32;
+  // Temperatura do ar: o ar aceita de 17 a 30 °C, de 1 em 1
+  const AR_MIN = 17, AR_MAX = 30;
 
   // Cômodos que sempre aparecem. Um ESP32 com outro nome aparece sozinho.
   const COMODOS_PADRAO = ["sala", "quarto", "cozinha", "escritorio"];
@@ -287,7 +304,9 @@
   for (const nome of COMODOS_PADRAO) comodos[nome] = {};
   let selecionado = lerLocal("comodo", "quarto");
   if (!comodos[selecionado]) selecionado = "quarto";
-  let desejadaPendente = null;   // valor escolhido, aguardando confirmação do ESP32
+  let desejadaPendente = null;   // limite escolhido, aguardando confirmação do ESP32
+  let arTempPendente = null;     // temperatura do ar escolhida, aguardando confirmação
+  let timerAr = null;
   let timerEnvio = null;
   let cliente = null;
 
@@ -332,7 +351,7 @@
   function mostrarConexao(ok, texto) {
     $("pontoConexao").classList.toggle("on", ok);
     $("textoConexao").textContent = ok ? "Conectado" : texto;
-    for (const id of ["ligar", "desligar", "modoManual", "modoAuto", "menos", "mais"]) $(id).disabled = !ok;
+    for (const id of ["ligar", "desligar", "modoManual", "modoAuto", "menos", "mais", "arMenos", "arMais"]) $(id).disabled = !ok;
   }
 
   // ================= Mensagens recebidas =================
@@ -343,7 +362,7 @@
     const campo = partes.slice(2).join("/");   // "ar/estado"
     const valor = payload.toString();
 
-    if (campo === "desejada/definir" || campo === "ar/comando") return;  // são comandos, não estado
+    if (campo.endsWith("/definir") || campo === "ar/comando") return;  // são comandos, não estado
 
     if (!comodos[nome]) comodos[nome] = {};
     const c = comodos[nome];
@@ -359,6 +378,10 @@
         break;
       case "ar/estado":   c.arEstado = valor; break;
       case "ar/modo":     c.arModo = valor; break;
+      case "ar/temperatura":
+        c.arTemp = parseFloat(valor);
+        if (nome === selecionado && arTempPendente !== null && Math.round(c.arTemp) === arTempPendente) arTempPendente = null;
+        break;
       default: return;
     }
     desenhar();
@@ -399,7 +422,7 @@
       valor.textContent = temDispositivo(c) ? `${fmt(c.temperatura)} °C` : "Sem dispositivo";
 
       b.append(sinal, icone, titulo, valor);
-      b.onclick = () => { selecionado = nome; desejadaPendente = null; salvarLocal("comodo", nome); desenhar(); };
+      b.onclick = () => { selecionado = nome; desejadaPendente = null; arTempPendente = null; salvarLocal("comodo", nome); desenhar(); };
       nav.appendChild(b);
     }
   }
@@ -427,7 +450,7 @@
     const al = $("alerta");
     if (c.alerta === "ACIMA") {
       al.className = "alerta acima";
-      al.textContent = `⚠️ Acima da desejada: ${fmt(c.temperatura)} °C (desejada ${Math.round(c.desejada)} °C)`;
+      al.textContent = `⚠️ Acima do limite: ${fmt(c.temperatura)} °C (limite ${fmt(c.desejada)} °C)`;
       if (!c.avisado && navigator.vibrate) { try { navigator.vibrate(300); } catch (e) {} }
       c.avisado = true;
     } else if (c.alerta === "NORMAL") {
@@ -441,9 +464,9 @@
 
     // Temperatura desejada (termostato)
     const mostrada = desejadaPendente !== null ? desejadaPendente : c.desejada;
-    $("desejada").textContent = (mostrada === undefined || isNaN(mostrada)) ? "--" : `${Math.round(mostrada)} °C`;
+    $("desejada").textContent = `${fmt(mostrada)} °C`;
     $("pendente").textContent = desejadaPendente !== null ? "Enviando ao ESP32…"
-      : (c.arEstado === "LIGADO" ? "O ar está nessa temperatura" : "O ar liga nessa temperatura");
+      : "Acima disso: alerta (e liga o ar no modo automático)";
     desenharTermostato(mostrada, c.temperatura);
 
     // Ar-condicionado (sempre em texto)
@@ -452,11 +475,16 @@
     $("arEstado").className = "ar-estado" + (ligado ? " ligado" : "");
     $("ventilador").classList.toggle("ligado", ligado);
 
+    const arMostrada = arTempPendente !== null ? arTempPendente : c.arTemp;
+    $("arTemp").textContent = (arMostrada === undefined || isNaN(arMostrada)) ? "--" : `${Math.round(arMostrada)} °C`;
+    $("arPendente").textContent = arTempPendente !== null ? "Enviando ao ESP32…"
+      : (ligado ? "O ar está trabalhando nessa temperatura" : "O ar liga nessa temperatura");
+
     const auto = c.arModo === "AUTO";
     $("modoAuto").className = auto ? "ativo" : "";
     $("modoManual").className = c.arModo === "MANUAL" ? "ativo" : "";
     $("notaModo").textContent = auto
-      ? "Automático: o ESP32 liga o ar sozinho quando passa da desejada."
+      ? "Automático: o ESP32 liga o ar sozinho quando passa do limite."
       : "Manual: o ESP32 só avisa; você decide quando ligar.";
   }
 
@@ -526,13 +554,25 @@
     desejadaPendente = Math.min(MAX, Math.max(MIN, valor));
     desenhar();
     clearTimeout(timerEnvio);
-    timerEnvio = setTimeout(() => enviar("desejada/definir", String(Math.round(desejadaPendente))), 600);
+    timerEnvio = setTimeout(() => enviar("desejada/definir", desejadaPendente.toFixed(1)), 600);
   }
   function ajustar(delta) {
     const c = comodos[selecionado];
-    const base = desejadaPendente !== null ? desejadaPendente : (c && !isNaN(c.desejada) ? c.desejada : 24);
+    const base = desejadaPendente !== null ? desejadaPendente : (c && !isNaN(c.desejada) ? c.desejada : 27);
     escolherDesejada(Math.round((base + delta) / PASSO) * PASSO);
   }
+
+  // Temperatura do ar: mostra na hora e envia quando o usuário para de mexer
+  function ajustarAr(delta) {
+    const c = comodos[selecionado];
+    const base = arTempPendente !== null ? arTempPendente : (c && !isNaN(c.arTemp) ? Math.round(c.arTemp) : 22);
+    arTempPendente = Math.min(AR_MAX, Math.max(AR_MIN, base + delta));
+    desenhar();
+    clearTimeout(timerAr);
+    timerAr = setTimeout(() => enviar("ar/temperatura/definir", String(arTempPendente)), 600);
+  }
+  $("arMenos").onclick = () => ajustarAr(-1);
+  $("arMais").onclick = () => ajustarAr(1);
 
   $("ligar").onclick = () => enviar("ar/comando", "ON");
   $("desligar").onclick = () => enviar("ar/comando", "OFF");
