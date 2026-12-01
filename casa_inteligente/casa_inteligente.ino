@@ -30,6 +30,11 @@
 #define PINO_LED 6    // LED comum (visivel) -> mostra "ar ligado"
 #define TIPO_DHT DHT22
 
+// Plano B: se o DHT22 falhar, usa o sensor interno do ESP32-S3.
+// O chip esquenta, entao a leitura fica acima do ambiente. Ajuste este
+// valor comparando com um termometro (ex.: chip 42 C, quarto 26 C -> -16.0).
+#define AJUSTE_SENSOR_INTERNO -15.0
+
 // ---------- Ar-condicionado (Electrolux, controle R51E/BG) ----------
 // Protocolo COOLIX, descoberto com o receptor IR (teste_receptor).
 // Codigo lido do controle: LIGAR a 24 C = 0xB2BF40, DESLIGAR = 0xB27BE0.
@@ -249,8 +254,17 @@ void lerSensor() {
   float umidade     = dht.readHumidity();
 
   if (isnan(temperatura) || isnan(umidade)) {
-    Serial.println("Falha ao ler o DHT22 (confira os fios ou o resistor de 10k).");
-    return;  // nao publica leitura invalida
+    // Plano B: o DHT22 nao respondeu, usa o sensor interno do chip ESP32-S3.
+    // Ele mede a temperatura do chip (fica acima do ambiente), por isso o ajuste.
+    temperatura = temperatureRead() + AJUSTE_SENSOR_INTERNO;
+    ultimaTemperatura = temperatura;
+    Serial.printf("DHT22 sem resposta -> sensor interno: %.1f C | Limite: %.1f C\n",
+                  temperatura, temperaturaDesejada);
+    publicar("sensor", "interno", true);
+    publicarNumero("temperatura", temperatura);
+    atualizarAlerta();
+    controleAutomatico();
+    return;
   }
 
   ultimaTemperatura = temperatura;
@@ -258,6 +272,7 @@ void lerSensor() {
   Serial.printf("Temperatura: %.1f C | Umidade: %.1f %% | Limite: %.1f C\n",
                 temperatura, umidade, temperaturaDesejada);
 
+  publicar("sensor", "dht22", true);
   publicarNumero("temperatura", temperatura);
   publicarNumero("umidade", umidade);
 
