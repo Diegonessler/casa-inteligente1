@@ -33,9 +33,8 @@
 
 // ---------- Pinos (ESP32-S3) ----------
 #define PINO_DHT 4    // fio azul -> pino 2 do DHT22
-#define PINO_IR  5    // fio marrom -> resistor 1k -> base do transistor BC338
-                      // (o transistor liga o LED infravermelho com mais
-                      //  corrente, para o sinal chegar mais longe)
+#define PINO_IR  5    // fio marrom -> resistor 120 ohm -> LED infravermelho
+                      // (o LED precisa ficar apontado para o receptor do ar)
 #define PINO_LED 6    // LED comum (visivel) -> mostra "ar ligado"
 #define TIPO_DHT DHT22
 

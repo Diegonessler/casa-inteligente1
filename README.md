@@ -54,14 +54,13 @@ O broker precisava funcionar fora de casa (na apresentação o ESP32 e o celular
 | DHT22 — pino 1 (VCC) | 3V3 |
 | DHT22 — pino 2 (dados) + resistor 10 kΩ para o 3V3 | GPIO 4 |
 | DHT22 — pino 4 (GND) | GND |
-| Transistor BC338 (parte reta para você: C, B, E) — base por resistor 1 kΩ | GPIO 5 |
-| LED infravermelho: 3V3 → resistor 120 Ω → LED (+) ; LED (−) → coletor (C) ; emissor (E) → GND | — |
+| LED infravermelho + resistor 120 Ω (apontado para o ar) | GPIO 5 |
 | LED comum + resistor 120 Ω ("ar ligado") | GPIO 6 |
 | Receptor IR (só para descobrir os códigos do controle) | GPIO 7 |
 
 Ar-condicionado Electrolux, controle R51E/BG: protocolo **COOLIX** (descoberto com `testes/teste_receptor`). Desligar = `0xB27BE0`. Ligar = `0xB2BF00` + temperatura nos 4 bits de cima do último byte (24 °C = `0xB2BF40`, igual ao controle original). São dois valores: o **limite** (termostato, 16 a 32 °C), acima do qual o ESP32 dá alerta e, no modo automático, liga o ar; e a **temperatura do ar** (17 a 30 °C), em que o ar trabalha. Mudar a temperatura do ar com ele ligado envia o novo código na hora.
 
-O transistor serve para o LED infravermelho receber mais corrente do que o pino do ESP32 aguenta: assim o sinal chega ao ar-condicionado de mais longe. O pino 5Vin desta placa não fornece 5 V pelo USB, por isso o LED é alimentado pelo 3V3.
+O LED infravermelho manda o sinal num cone estreito: precisa ficar apontado para o receptor do ar, mais ou menos na mesma altura. Um transistor (BC338) foi testado para aumentar o alcance, mas não funcionou na montagem e foi retirado.
 
 ## Passo a passo para montar e ligar
 
