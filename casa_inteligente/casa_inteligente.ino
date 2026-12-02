@@ -12,6 +12,13 @@
 //     AUTO   -> liga sozinho acima da desejada
 // - Reconecta sozinho ao Wi-Fi e ao broker
 // - Broker na nuvem (EMQX Serverless) com TLS + usuario/senha
+// - Plano B: se o DHT22 parar, usa o sensor interno do chip
+//
+// Fluxo do loop() (nada trava, tudo usa millis()):
+//   verificarWifi()  -> reconecta o Wi-Fi a cada 10 s se cair
+//   verificarMqtt()  -> reconecta ao broker a cada 5 s se cair
+//   mqtt.loop()      -> recebe os comandos do dashboard
+//   lerSensor()      -> le a temperatura a cada 5 s e publica
 // =====================================================
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -26,7 +33,9 @@
 
 // ---------- Pinos (ESP32-S3) ----------
 #define PINO_DHT 4    // fio azul -> pino 2 do DHT22
-#define PINO_IR  5    // fio marrom -> resistor -> LED infravermelho
+#define PINO_IR  5    // fio marrom -> resistor 1k -> base do transistor BC338
+                      // (o transistor liga o LED infravermelho com mais
+                      //  corrente, para o sinal chegar mais longe)
 #define PINO_LED 6    // LED comum (visivel) -> mostra "ar ligado"
 #define TIPO_DHT DHT22
 
@@ -98,11 +107,14 @@ String topico(const char* sufixo) {
   return String("casa/") + COMODO + "/" + sufixo;
 }
 
+// Publica um texto no topico do comodo. retain = true faz o broker
+// guardar a ultima mensagem, para o dashboard ver o valor ao abrir.
 void publicar(const char* sufixo, const char* valor, bool retain = true) {
   if (!mqtt.connected()) return;
   mqtt.publish(topico(sufixo).c_str(), valor, retain);
 }
 
+// Publica um numero com 1 casa decimal (ex.: 26.1)
 void publicarNumero(const char* sufixo, float valor) {
   char texto[10];
   snprintf(texto, sizeof(texto), "%.1f", valor);
@@ -346,6 +358,9 @@ void verificarMqtt() {
   }
 }
 
+// -----------------------------------------------------
+// setup(): roda uma vez ao ligar a placa
+// -----------------------------------------------------
 void setup() {
   Serial.begin(115200);
   delay(500);
@@ -381,6 +396,9 @@ void setup() {
   mqtt.setCallback(aoReceberMensagem);
 }
 
+// -----------------------------------------------------
+// loop(): roda sem parar; cada funcao decide se e a hora dela
+// -----------------------------------------------------
 void loop() {
   verificarWifi();
   verificarMqtt();

@@ -32,6 +32,7 @@ Sistema IoT que mede a temperatura de um cômodo, avisa quando passa da temperat
 | `casa/<comodo>/umidade` | ESP32 → dashboard | ex. `71.8` (%) | sim |
 | `casa/<comodo>/status` | ESP32 → dashboard | `online` / `offline` (Last Will) | sim |
 | `casa/<comodo>/alerta` | ESP32 → dashboard | `ACIMA` / `NORMAL` | sim |
+| `casa/<comodo>/sensor` | ESP32 → dashboard | `dht22` / `interno` (qual sensor está em uso) | sim |
 | `casa/<comodo>/desejada` | ESP32 → dashboard | limite confirmado, ex. `27.0` | sim |
 | `casa/<comodo>/ar/temperatura` | ESP32 → dashboard | temperatura do ar confirmada, ex. `22.0` | sim |
 | `casa/<comodo>/ar/estado` | ESP32 → dashboard | `LIGADO` / `DESLIGADO` | sim |
@@ -53,11 +54,14 @@ O broker precisava funcionar fora de casa (na apresentação o ESP32 e o celular
 | DHT22 — pino 1 (VCC) | 3V3 |
 | DHT22 — pino 2 (dados) + resistor 10 kΩ para o 3V3 | GPIO 4 |
 | DHT22 — pino 4 (GND) | GND |
-| LED infravermelho + resistor 120 Ω (apontado para o ar) | GPIO 5 |
+| Transistor BC338 (parte reta para você: C, B, E) — base por resistor 1 kΩ | GPIO 5 |
+| LED infravermelho: 3V3 → resistor 120 Ω → LED (+) ; LED (−) → coletor (C) ; emissor (E) → GND | — |
 | LED comum + resistor 120 Ω ("ar ligado") | GPIO 6 |
 | Receptor IR (só para descobrir os códigos do controle) | GPIO 7 |
 
 Ar-condicionado Electrolux, controle R51E/BG: protocolo **COOLIX** (descoberto com `testes/teste_receptor`). Desligar = `0xB27BE0`. Ligar = `0xB2BF00` + temperatura nos 4 bits de cima do último byte (24 °C = `0xB2BF40`, igual ao controle original). São dois valores: o **limite** (termostato, 16 a 32 °C), acima do qual o ESP32 dá alerta e, no modo automático, liga o ar; e a **temperatura do ar** (17 a 30 °C), em que o ar trabalha. Mudar a temperatura do ar com ele ligado envia o novo código na hora.
+
+O transistor serve para o LED infravermelho receber mais corrente do que o pino do ESP32 aguenta: assim o sinal chega ao ar-condicionado de mais longe. O pino 5Vin desta placa não fornece 5 V pelo USB, por isso o LED é alimentado pelo 3V3.
 
 ## Passo a passo para montar e ligar
 
@@ -75,6 +79,24 @@ Ar-condicionado Electrolux, controle R51E/BG: protocolo **COOLIX** (descoberto c
 - Ao reconectar, o ESP32 assina os tópicos de novo e republica o estado.
 - Se o ESP32 cair, o broker publica `offline` em `status` (Last Will).
 - O alerta e o modo automático continuam funcionando sem broker, porque a decisão é tomada no ESP32.
+
+## Explicação do código (`casa_inteligente.ino`)
+
+O código é dividido em funções pequenas, e o `loop()` só chama cada uma delas. Nenhuma usa `delay()`: cada função olha o relógio (`millis()`) e só age quando chegou a hora. Assim o ESP32 nunca trava esperando o Wi-Fi ou o broker.
+
+| Função | O que faz |
+|---|---|
+| `setup()` | Abre o Serial, recupera da memória (Preferences) o limite, a temperatura do ar e o modo, inicia o sensor, o infravermelho, o Wi-Fi e configura o broker com o certificado (TLS). |
+| `verificarWifi()` | Se o Wi-Fi caiu, tenta de novo a cada 10 s. Na primeira conexão, acerta o relógio pela internet (NTP), que o TLS precisa. |
+| `verificarMqtt()` | Se o broker caiu, reconecta a cada 5 s com usuário, senha e **Last Will** (`offline`). Ao conectar, assina de novo os 3 tópicos de comando e republica o estado. |
+| `lerSensor()` | A cada 5 s lê o DHT22 e publica temperatura e umidade. Se o DHT22 não responder, usa o sensor interno do chip (plano B). Depois chama o alerta e o modo automático. |
+| `aoReceberMensagem()` | Trata o que chega do dashboard: `ON`/`OFF`/`AUTO`/`MANUAL`, novo limite e nova temperatura do ar. Valores fora da faixa são ignorados. |
+| `enviarAr()` | Monta o código COOLIX e manda pelo LED infravermelho; acende o LED comum e publica `ar/estado`. |
+| `codigoLigar()` | Junta o código base do ar com a temperatura escolhida (tabela do COOLIX). |
+| `atualizarAlerta()` | Publica `ACIMA`/`NORMAL` só quando muda. |
+| `controleAutomatico()` | No modo AUTO, liga o ar acima do limite e desliga 1,5 °C abaixo dele (histerese, para não ficar liga-desliga). |
+
+O dashboard (`dashboard/index.html`) conecta no mesmo broker por WebSocket seguro (porta 8084), assina `casa/+/#` para receber todos os cômodos e publica os comandos sem retain, para um comando antigo nunca ser repetido.
 
 ## Estrutura
 
